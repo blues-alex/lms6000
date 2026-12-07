@@ -23,6 +23,7 @@ type Calibration struct {
 	wavelength           *WavelengthCalibration
 	target               string
 	conditioningChannels int
+	localResidual        [][]float64
 }
 
 // WavelengthCalibration maps a target wavelength to the reference grid:
@@ -50,6 +51,7 @@ type CalibrationProfile struct {
 	Wavelength           WavelengthCalibration `json:"wavelength"`
 	Gains                map[string]float64    `json:"gains"`
 	ConditioningChannels int                   `json:"hpcs_uniform_1pct_channels,omitempty"`
+	LocalResidual        [][]float64           `json:"local_residual,omitempty"`
 }
 
 // CheckTarget prevents installing a directional profile on the wrong instrument.
@@ -109,6 +111,7 @@ func ReadCalibrationThrough(reader io.Reader, lastWavelength int) (*Calibration,
 		Wavelength           WavelengthCalibration `json:"wavelength"`
 		Gains                json.RawMessage       `json:"gains"`
 		ConditioningChannels int                   `json:"hpcs_uniform_1pct_channels"`
+		LocalResidual        [][]float64           `json:"local_residual"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
@@ -123,7 +126,7 @@ func ReadCalibrationThrough(reader io.Reader, lastWavelength int) (*Calibration,
 		if doc.ConditioningChannels != 0 {
 			return nil, errors.New("unexpected v2 conditioning protocol")
 		}
-	case 3:
+	case 3, 4:
 		if doc.Target != "HPCS-310P" || doc.ConditioningChannels < 2 {
 			return nil, errors.New("invalid v3 HPCS conditioning protocol")
 		}
@@ -131,6 +134,18 @@ func ReadCalibrationThrough(reader io.Reader, lastWavelength int) (*Calibration,
 		return nil, errors.New("unsupported calibration profile version")
 	}
 	w := doc.Wavelength
+	if doc.Version == 4 {
+		if len(doc.LocalResidual) != spectralChannels {
+			return nil, errors.New("incomplete local spectral correction")
+		}
+		for i, row := range doc.LocalResidual {
+			if len(row) != min(spectralChannels-1, i+LocalRadius)-max(0, i-LocalRadius)+1 {
+				return nil, fmt.Errorf("incorrect local correction width at %d nm", 350+i)
+			}
+		}
+	} else if doc.LocalResidual != nil {
+		return nil, errors.New("local correction requires a v4 profile")
+	}
 	if !finite(w.ShiftNM) || !finite(w.Scale) || w.Scale <= 0 || !(w.SourceNM(370) > 350 && w.SourceNM(780) < 800 && w.SourceNM(370) < w.SourceNM(780)) {
 		return nil, errors.New("invalid or non-monotonic wavelength calibration")
 	}
@@ -140,6 +155,7 @@ func ReadCalibrationThrough(reader io.Reader, lastWavelength int) (*Calibration,
 	}
 	c.wavelength, c.target = &w, doc.Target
 	c.conditioningChannels = doc.ConditioningChannels
+	c.localResidual = doc.LocalResidual
 	return c, nil
 }
 
@@ -213,6 +229,9 @@ func (c *Calibration) ConditioningChannels() int {
 	return c.conditioningChannels
 }
 
+// LocalRadius is the half-width in nm of the v4 residual operator.
+const LocalRadius = 8
+
 // Apply returns a corrected measurement. Spectrum stays in native LMS units
 // (mW/m²/nm), and optical metrics are derived from the corrected spectrum.
 func (c *Calibration) Apply(raw *Measure) (*Measure, error) {
@@ -236,14 +255,26 @@ func (c *Calibration) Apply(raw *Measure) (*Measure, error) {
 		}
 		samples[i] = sample
 	}
+	var aligned [spectralChannels]float64
 	for i, gain := range c.gains[:c.count] {
 		nm := firstWavelength + i
-		key := strconv.Itoa(nm)
 		sample := samples[i]
 		if c.wavelength != nil {
 			sample = c.wavelength.Sample(samples[:], nm)
 		}
-		corrected := sample * gain
+		aligned[i] = sample * gain
+	}
+	for i, corrected := range aligned[:c.count] {
+		key := strconv.Itoa(firstWavelength + i)
+		if c.localResidual != nil {
+			start := max(0, i-LocalRadius)
+			for j, coeff := range c.localResidual[i] {
+				corrected += coeff * aligned[start+j]
+			}
+			if finite(corrected) {
+				corrected = max(0., corrected)
+			}
+		}
 		if !finite(corrected) {
 			return nil, fmt.Errorf("invalid corrected spectrum at %s nm", key)
 		}
