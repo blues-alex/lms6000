@@ -27,6 +27,8 @@ go.work.sum
 # Sum files
 *.sum
 *.mod
+!/go.mod
+!/go.sum
 
 # env file
 .env

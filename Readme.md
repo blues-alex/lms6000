@@ -2,6 +2,8 @@
 
 The `lms6000` project is a library designed to interact with the LMS6000 instrument, which measures spectral light characteristics. The library provides functionality to send commands to the instrument, retrieve measurement data, and configure parameters.
 
+For LMS-6000P over USB, call `lms6000.OpenSerial(path)`, use `GetMeasure()` on the returned instance, and call `Close()` when finished. Keep the port open for a series of measurements. The first start waits up to 30 seconds from opening the port for an earlier acquisition to finish. A result is returned only when the instrument timestamp advances. Close and reopen the port after `ErrConnectionLost`. See the [current usage notes](./Readme_RU.md#одиночное-измерение-lms-6000p-по-usb) for details. The API overview below describes an earlier revision.
+
 **Key Components:**
 
 *   **`SerialDevice` Interface:** Defines the interface for interacting with a serial port. This allows for different serial port implementations (e.g., a physical serial port, a mock for testing).
