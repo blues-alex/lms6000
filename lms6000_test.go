@@ -3,6 +3,7 @@ package lms6000
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"io"
 	"math"
@@ -127,6 +128,39 @@ func TestSetTimeAverageVerifiesReadback(t *testing.T) {
 	}
 	if err := lms.SetTimeAverage(time.Second); err == nil || lms.TimeAverage != 500*time.Millisecond {
 		t.Fatalf("SetTimeAverage = %v, time = %v; want mismatch and verified 500 ms", err, lms.TimeAverage)
+	}
+}
+
+func TestBytesToFloats(t *testing.T) {
+	if len(bytesToFloats(nil)) != 0 {
+		t.Fatal("unexpected values for empty input")
+	}
+	got := bytesToFloats([]byte{0, 0, 0, 0, 0, 0, 128, 63, 0, 0, 0, 64, 0, 0, 0, 0})
+	if len(got) != 4 || got[0] != 0 || got[1] != 1 || got[2] != 2 || got[3] != 0 {
+		t.Fatalf("unexpected float values: %v", got)
+	}
+}
+
+func TestParseMeasureTooShort(t *testing.T) {
+	if m, err := parseMeasure(make([]byte, MEASURE_LENGHT-1)); err == nil || m != nil {
+		t.Fatal("accepted truncated measurement")
+	}
+}
+
+func TestMeasureJSON(t *testing.T) {
+	m := newMeasure()
+	m.Values["CCT(K)"] = 5000
+	m.Spectrum["550"] = 0.5
+	data, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		CCT      float64            `json:"CCT(K)"`
+		Spectrum map[string]float64 `json:"spectrum"`
+	}
+	if err := json.Unmarshal(data, &got); err != nil || got.CCT != 5000 || got.Spectrum["550"] != 0.5 {
+		t.Fatalf("unexpected measurement JSON %s: %v", data, err)
 	}
 }
 

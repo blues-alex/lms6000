@@ -1,3 +1,4 @@
+// Package lms6000 reads LMS-6000P spectra and applies wavelength calibration profiles.
 package lms6000
 
 import (
@@ -21,6 +22,8 @@ const (
 	SPECTRUM_OFS        = 0x110
 	SPECTRUM_LENGHT     = 450
 	measureTimestampOfs = 252
+	TIMEDATE_OFS        = measureTimestampOfs
+	DATA_LENGTH         = SPECTRUM_OFS - TIMEDATE_OFS
 	measurePollInterval = 200 * time.Millisecond
 	measureTimeout      = 30 * time.Second
 )
@@ -40,6 +43,9 @@ var (
 	// ErrFreshnessTimeout indicates that the device did not publish a newer timestamp.
 	ErrFreshnessTimeout = errors.New("LMS6000 fresh measurement timed out")
 	// Command copies for compatibility with existing callers.
+	HALLO_MSG            = []byte(helloCommand)
+	SET_TIME_AVERAGE     = []byte(setTimeCommand)
+	GET_TIME_AVERAGE     = []byte(getTimeCommand)
 	HALLO_MESS           = []byte(helloCommand)
 	START_MEASURE        = []byte(startCommand)
 	START_MULTI_MEASURES = []byte(multiCommand)
@@ -385,9 +391,14 @@ func (l *LMS6000) failConnection(err error) error {
 	return l.connectionErr
 }
 
-// SwithToMultiMeasureMod is deprecated. Use GetMeasure for individually confirmed acquisitions.
-func (l *LMS6000) SwithToMultiMeasureMod() error {
+// Deprecated: use GetMeasure for individually confirmed acquisitions.
+func (l *LMS6000) SwitchToMultiMeasureMode() error {
 	return errors.New("LMS6000 continuous mode is unsupported")
+}
+
+// Deprecated: use GetMeasure for individually confirmed acquisitions.
+func (l *LMS6000) SwithToMultiMeasureMod() error {
+	return l.SwitchToMultiMeasureMode()
 }
 
 func (l *LMS6000) StartMeasure() error {
